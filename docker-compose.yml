@@ -1,0 +1,78 @@
+# ForensiLab: database, one-shot migration, backend API, web interface.
+# Configuration comes from .env (copy .env.example). No secret is stored here.
+
+x-backend-environment: &backend-environment
+  APP_ENV: ${APP_ENV:-production}
+  SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-forensilab}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-forensilab}
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
+  DOCS_ENABLED: ${DOCS_ENABLED:-false}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  # The compose stack serves plain HTTP. Secure cookies would not be sent over http (except to
+  # localhost in some browsers), so this defaults to false. Set COOKIE_SECURE=true as soon as a
+  # TLS-terminating reverse proxy sits in front of the web container.
+  COOKIE_SECURE: ${COOKIE_SECURE:-false}
+  STORAGE_ROOT: /data/storage
+  MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-100}
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-forensilab}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-forensilab}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    # No published port: only the backend containers can reach the database.
+
+  # Runs "alembic upgrade head" once, then exits. The schema is only ever
+  # created by migrations, never by the application at startup.
+  migrate:
+    build: &backend-build
+      context: .
+      dockerfile: backend/Dockerfile
+    command: ["alembic", "upgrade", "head"]
+    environment: *backend-environment
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  backend:
+    build: *backend-build
+    environment: *backend-environment
+    volumes:
+      - evidence_data:/data
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    # Uploaded evidence and generated reports live in the evidence_data volume, mounted here only.
+    # The frontend container never sees them. No port is published: only nginx reaches the API.
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "${FRONTEND_PORT:-8080}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  db_data:
+  evidence_data:

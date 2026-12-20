@@ -1,0 +1,18 @@
+# Keeps secrets and bulky local files out of every image build (context = repository root).
+.env
+.env.*
+!.env.example
+**/.venv
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/node_modules
+frontend/dist
+frontend/test-results
+frontend/playwright-report
+backend/storage
+backend/tests
+docs
+**/*.db
+**/*.db-wal
+**/*.db-shm
